@@ -1,0 +1,1452 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D 야구 컴프야 V26 스페셜 - 정식 이닝 & 투구 모션 에디션</title>
+    <!-- Tailwind CSS CDN -->
+    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+    <!-- FontAwesome 아이콘 CDN -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <!-- Three.js 라이브러리 CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+        /* UI 레이어 */
+        #ui-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            pointer-events: none;
+        }
+        .interactive {
+            pointer-events: auto;
+        }
+        /* 타격 판정 효과 애니메이션 */
+        @keyframes popUp {
+            0% { transform: scale(0.5); opacity: 0; }
+            50% { transform: scale(1.2); opacity: 1; }
+            100% { transform: scale(1); opacity: 0; }
+        }
+        .judge-pop {
+            animation: popUp 1s ease-out forwards;
+        }
+        /* 스트라이크 존 그리드 스타일 */
+        .strike-zone-cell {
+            transition: all 0.2s ease;
+        }
+        .strike-zone-cell:hover {
+            background-color: rgba(239, 68, 68, 0.3);
+        }
+        .strike-zone-cell.selected {
+            background-color: rgba(239, 68, 68, 0.6);
+            border-color: #ef4444;
+        }
+        /* BSO 스타일 */
+        .led-off {
+            background-color: #1f2937;
+            box-shadow: inset 0 2px 4px rgba(0,0,0,0.6);
+        }
+        .led-ball {
+            background-color: #10b981;
+            box-shadow: 0 0 8px #10b981, inset 0 1px 2px rgba(255,255,255,0.5);
+        }
+        .led-strike {
+            background-color: #fbbf24;
+            box-shadow: 0 0 8px #fbbf24, inset 0 1px 2px rgba(255,255,255,0.5);
+        }
+        .led-out {
+            background-color: #ef4444;
+            box-shadow: 0 0 8px #ef4444, inset 0 1px 2px rgba(255,255,255,0.5);
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white">
+
+    <!-- 3D 렌더링 영역 -->
+    <div id="canvas-container"></div>
+
+    <!-- UI 오버레이 -->
+    <div id="ui-container" class="flex flex-col justify-between p-4 md:p-6">
+        
+        <!-- 상단 헤더 & 모드 선택 & 스코어보드 -->
+        <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 w-full">
+            
+            <!-- 왼쪽: 로고 및 모드 표시 (정식 게임 룰 연동) -->
+            <div class="flex flex-col gap-2 w-full md:w-auto">
+                <div class="interactive bg-black bg-opacity-70 p-3 rounded-xl border border-red-900 flex items-center justify-between gap-4 backdrop-filter backdrop-blur-sm">
+                    <div class="flex flex-col">
+                        <div class="flex items-center gap-2">
+                            <span class="w-3 h-3 rounded-full bg-red-600 animate-pulse"></span>
+                            <h1 class="text-xs font-bold tracking-wider text-red-500">KBO 프로야구</h1>
+                        </div>
+                        <h2 class="text-sm md:text-base font-extrabold">광주 스타디움 3D</h2>
+                    </div>
+                    
+                    <!-- 현재 경기 모드 안내 라벨 -->
+                    <div class="bg-gray-800 px-3 py-1.5 rounded-lg border border-gray-700 text-xs font-bold text-yellow-400">
+                        <span id="game-status-mode"><i class="fa-solid fa-gavel mr-1"></i> 공격 진행중</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 오른쪽: 스코어 및 리얼 전광판 BSO 보드 -->
+            <div class="interactive bg-black bg-opacity-80 p-3 md:p-4 rounded-xl border border-gray-700 flex gap-4 md:gap-6 text-center backdrop-filter backdrop-blur-sm w-full md:w-auto justify-around items-center">
+                <!-- 현재 이닝 상태 표시 -->
+                <div>
+                    <div class="text-gray-400 text-xs font-semibold">이닝</div>
+                    <div id="inning-val" class="text-xl md:text-2xl font-black text-red-500 animate-pulse">1회 초</div>
+                </div>
+                <div class="border-l border-gray-700 h-10 my-auto"></div>
+
+                <!-- 팀별 스코어 전광판 -->
+                <div class="flex gap-4">
+                    <div>
+                        <div class="text-gray-400 text-xs font-semibold">나 (KIA)</div>
+                        <div id="score-player" class="text-xl md:text-2xl font-black text-blue-400">0</div>
+                    </div>
+                    <div class="text-gray-500 text-xl font-black my-auto">:</div>
+                    <div>
+                        <div class="text-gray-400 text-xs font-semibold">상대 (AI)</div>
+                        <div id="score-opponent" class="text-xl md:text-2xl font-black text-red-400">0</div>
+                    </div>
+                </div>
+                <div class="border-l border-gray-700 h-10 my-auto"></div>
+
+                <!-- BSO (Ball, Strike, Out) 전광판 -->
+                <div class="flex flex-col gap-1 text-left font-mono text-xs font-bold bg-gray-900 bg-opacity-90 p-2 rounded-lg border border-gray-800">
+                    <!-- BALL -->
+                    <div class="flex items-center gap-1.5">
+                        <span class="w-3 text-green-400 text-center">B</span>
+                        <div class="flex gap-1">
+                            <div id="led-b1" class="w-3 h-3 rounded-full led-off transition-all duration-200"></div>
+                            <div id="led-b2" class="w-3 h-3 rounded-full led-off transition-all duration-200"></div>
+                            <div id="led-b3" class="w-3 h-3 rounded-full led-off transition-all duration-200"></div>
+                        </div>
+                    </div>
+                    <!-- STRIKE -->
+                    <div class="flex items-center gap-1.5">
+                        <span class="w-3 text-yellow-400 text-center">S</span>
+                        <div class="flex gap-1">
+                            <div id="led-s1" class="w-3 h-3 rounded-full led-off transition-all duration-200"></div>
+                            <div id="led-s2" class="w-3 h-3 rounded-full led-off transition-all duration-200"></div>
+                        </div>
+                    </div>
+                    <!-- OUT -->
+                    <div class="flex items-center gap-1.5">
+                        <span class="w-3 text-red-500 text-center">O</span>
+                        <div class="flex gap-1">
+                            <div id="led-o1" class="w-3 h-3 rounded-full led-off transition-all duration-200"></div>
+                            <div id="led-o2" class="w-3 h-3 rounded-full led-off transition-all duration-200"></div>
+                            <div id="led-o3" class="w-3 h-3 rounded-full led-off transition-all duration-200"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 중앙 판정 텍스트 & 투수 모드 전용 스트라이크 존 -->
+        <div class="flex-grow flex flex-col items-center justify-center relative">
+            <!-- 판정 텍스트 -->
+            <div id="judge-container" class="hidden mb-4 z-20">
+                <span id="judge-text" class="text-5xl md:text-7xl font-extrabold italic uppercase tracking-wider text-yellow-400 filter drop-shadow-lg"></span>
+            </div>
+
+            <!-- 투수 모드일 때만 나타나는 3D 조준용 스트라이크 존 (CSS Overlay) -->
+            <div id="pitcher-zone-ui" class="hidden interactive flex flex-col items-center gap-3 bg-black bg-opacity-60 p-4 rounded-2xl border border-gray-700 backdrop-filter backdrop-blur-sm">
+                <span class="text-xs md:text-sm font-bold text-red-400 uppercase tracking-widest"><i class="fa-solid fa-crosshairs mr-1"></i> 투구 코스 선택 (스트라이크 존)</span>
+                
+                <div class="grid grid-cols-3 gap-1.5 w-48 h-48 md:w-56 md:h-56 bg-gray-900 bg-opacity-80 p-2 rounded-lg border-2 border-dashed border-gray-500">
+                    <!-- 9분할 버튼 -->
+                    <button class="strike-zone-cell border border-gray-700 rounded text-xs font-bold text-gray-500" data-idx="0"></button>
+                    <button class="strike-zone-cell border border-gray-700 rounded text-xs font-bold text-gray-500" data-idx="1"></button>
+                    <button class="strike-zone-cell border border-gray-700 rounded text-xs font-bold text-gray-500" data-idx="2"></button>
+                    <button class="strike-zone-cell border border-gray-700 rounded text-xs font-bold text-gray-500" data-idx="3"></button>
+                    <button class="strike-zone-cell border border-gray-700 rounded text-xs font-bold text-gray-500 selected" data-idx="4"></button> <!-- 디폴트 가운데 -->
+                    <button class="strike-zone-cell border border-gray-700 rounded text-xs font-bold text-gray-500" data-idx="5"></button>
+                    <button class="strike-zone-cell border border-gray-700 rounded text-xs font-bold text-gray-500" data-idx="6"></button>
+                    <button class="strike-zone-cell border border-gray-700 rounded text-xs font-bold text-gray-500" data-idx="7"></button>
+                    <button class="strike-zone-cell border border-gray-700 rounded text-xs font-bold text-gray-500" data-idx="8"></button>
+                </div>
+                
+                <!-- 구종 선택 탭 -->
+                <div class="flex gap-2 w-full">
+                    <button id="pitch-type-fast" class="flex-1 bg-red-700 text-white font-bold text-xs py-2 rounded-lg border border-red-500">직구</button>
+                    <button id="pitch-type-slide" class="flex-1 bg-gray-800 text-gray-300 hover:text-white font-bold text-xs py-2 rounded-lg border border-gray-700">슬라이더</button>
+                    <button id="pitch-type-change" class="flex-1 bg-gray-800 text-gray-300 hover:text-white font-bold text-xs py-2 rounded-lg border border-gray-700">체인지업</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 하단 컨트롤 패널 -->
+        <div class="w-full flex flex-col md:flex-row justify-between items-center gap-4">
+            <!-- 안내 팁 -->
+            <div class="interactive bg-black bg-opacity-75 px-4 py-2 rounded-lg text-xs md:text-sm text-gray-300 max-w-sm border border-gray-800 backdrop-filter backdrop-blur-sm">
+                <div id="tip-batter">
+                    <p><i class="fa-solid fa-circle-info text-yellow-400 mr-1"></i> <strong>카메라 조절:</strong> 화면 드래그로 KBO 구장 곳곳을 둘러보세요.</p>
+                    <p><i class="fa-solid fa-gamepad text-red-400 mr-1"></i> <strong>타격 방법:</strong> 공이 홈플레이트에 올 때 <strong>[타격!]</strong>을 클릭하거나 스페이스바를 누르세요!</p>
+                </div>
+                <div id="tip-pitcher" class="hidden">
+                    <p><i class="fa-solid fa-circle-info text-yellow-400 mr-1"></i> <strong>투수 플레이 가이드:</strong> 코스와 구종을 고른 뒤 <strong>[투구 시작!]</strong>을 누르세요.</p>
+                    <p><i class="fa-solid fa-robot text-blue-400 mr-1"></i> <strong>삼진 아웃:</strong> 웅장한 KBO 응원 열기 속에서 정교하게 타자를 제압해 보세요!</p>
+                </div>
+            </div>
+
+            <!-- 조작 버튼 영역 -->
+            <div class="interactive flex items-center gap-3 w-full md:w-auto justify-end">
+                <!-- 게임 재시작 (아웃되었을 때 노출) -->
+                <button id="btn-restart" class="hidden bg-gray-700 hover:bg-gray-600 active:scale-95 transition-transform text-white font-bold px-6 py-4 rounded-xl text-lg flex items-center gap-2 shadow-lg border border-gray-500">
+                    <i class="fa-solid fa-arrows-rotate"></i> 다시 도전
+                </button>
+
+                <!-- [타자모드 전용] 투구 요청 버튼 -->
+                <button id="btn-pitch" class="bg-blue-600 hover:bg-blue-500 active:scale-95 transition-transform text-white font-black px-6 py-4 rounded-xl text-lg flex items-center gap-2 shadow-lg border border-blue-400">
+                    <i class="fa-solid fa-baseball"></i> 투구 요청
+                </button>
+
+                <!-- [타자모드 전용] 타격 버튼 -->
+                <button id="btn-swing" class="bg-red-600 hover:bg-red-500 active:scale-95 transition-transform text-white font-black px-12 py-4 rounded-xl text-xl flex items-center gap-3 shadow-lg border-2 border-red-400">
+                    <i class="fa-solid fa-gavel"></i> 타 격!
+                </button>
+
+                <!-- [투수모드 전용] 투구 실행 버튼 -->
+                <button id="btn-throw-pitch" class="hidden bg-red-600 hover:bg-red-500 active:scale-95 transition-transform text-white font-black px-12 py-4 rounded-xl text-xl flex items-center gap-3 shadow-lg border-2 border-red-400">
+                    <i class="fa-solid fa-baseball-bat-ball"></i> 투구 시작!
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 공수교대 및 이닝 전환용 알림 모달 -->
+    <div id="modal-transition" class="fixed inset-0 bg-black bg-opacity-80 flex items-center justify-center z-50 hidden">
+        <div class="bg-gray-800 border-2 border-yellow-500 rounded-2xl p-6 md:p-8 max-w-sm w-full mx-4 text-center shadow-2xl">
+            <div class="text-5xl text-yellow-500 mb-3" id="transition-icon">
+                <i class="fa-solid fa-arrows-rotate"></i>
+            </div>
+            <h3 id="transition-title" class="text-xl md:text-2xl font-black mb-2 text-yellow-400">공수 교대</h3>
+            <p id="transition-desc" class="text-sm text-gray-300 mb-6">공격이 끝나고 이제 수비로 전환됩니다.</p>
+            <button id="btn-transition-confirm" class="w-full bg-yellow-500 hover:bg-yellow-400 text-gray-900 font-black py-3 rounded-xl text-md transition-transform active:scale-95">
+                계속하기
+            </button>
+        </div>
+    </div>
+
+    <!-- 게임 시작 대기 및 결과 모달 -->
+    <div id="modal-start" class="fixed inset-0 bg-black bg-opacity-95 flex items-center justify-center z-50">
+        <div class="bg-gray-800 border-2 border-red-600 rounded-2xl p-6 md:p-8 max-w-md w-full mx-4 text-center shadow-2xl">
+            <div class="text-6xl text-red-500 mb-4 animate-bounce">
+                <i class="fa-solid fa-baseball-bat-ball"></i>
+            </div>
+            <h2 id="modal-title" class="text-2xl md:text-3xl font-black tracking-tight mb-2">KIA 타이거즈 정식 이닝 매치</h2>
+            <p id="modal-desc" class="text-sm md:text-base text-gray-400 mb-6">1회 초부터 시작해 공격과 수비를 정식 교대하며 승리를 쟁취하세요!<br>정밀한 제구력과 타격 타이밍을 활용해 최고의 스코어를 기록해 보세요.</p>
+            
+            <div class="bg-gray-900 rounded-xl p-4 mb-6 border border-gray-700">
+                <h3 class="font-bold text-yellow-400 mb-2"><i class="fa-solid fa-trophy"></i> 나의 최다 득점 기록</h3>
+                <p id="best-score-modal" class="text-3xl font-black">0</p>
+            </div>
+
+            <button id="btn-start-game" class="w-full bg-red-600 hover:bg-red-500 active:scale-95 transition-transform text-white font-black py-4 rounded-xl text-lg shadow-lg">
+                플레이 시작하기
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // --- 전역 설정 및 상태 변수 ---
+        let scene, camera, renderer;
+        let bat, ball, pitcher, batter, homePlate;
+        let currentMode = 'BATTER'; // 'BATTER' or 'PITCHER'
+        
+        // 게임 물리용 변수
+        let ballActive = false;
+        let ballVelocity = new THREE.Vector3(0, 0, 0);
+        const PITCHER_POS = new THREE.Vector3(0, 1.5, -30); // 투수 위치
+        const HOME_PLATE_POS = new THREE.Vector3(0, 0.2, 5); // 홈플레이트 위치
+        let hitProcessed = false;
+
+        // 투수 피칭 움직임 애니메이션용 글로벌 변수들
+        let pitcherRightArm; // 투수 던지는 팔 그룹
+        let pitcherHand;     // 투수 오른손 객체
+        let pitcherThrowing = false;
+        let pitcherThrowProgress = 0;
+        let ballReleased = false;
+        let pendingBallVelocity = new THREE.Vector3(); // 릴리즈 순간 발사될 벡터 대기공간
+
+        // 정식 이닝 게임 시스템 변수
+        let currentInning = 1; 
+        let isTopInning = true; // true: 초(공격-타자), false: 말(수비-투수)
+        let playerScore = 0;   // 플레이어 (공격 시 득점)
+        let opponentScore = 0; // 상대 AI (플레이어 수비 시 실점)
+        let bestScore = 0;     // 개인 최고 득점 기록
+
+        // BSO 카운트 변수
+        let strikes = 0;
+        let balls = 0;
+        let outs = 0; 
+        const maxOuts = 3;
+        let gameState = 'IDLE'; // IDLE, PITCHING, SWINGING, ENDED
+
+        // 배트 회전 애니메이션 제어
+        let batSwinging = false;
+        let batSwingProgress = 0;
+        const batOriginRotation = new THREE.Euler(0.2, 0, -1.2); // 배트 기본 각도
+
+        // 카메라 제어
+        let isDragging = false;
+        let previousMousePosition = { x: 0, y: 0 };
+        let cameraRadius = 15;
+        let cameraTheta = Math.PI / 2; // 가로 회전각
+        let cameraPhi = Math.PI / 2.3;  // 세로 기울기
+
+        // 투수 모드 전용 상태 변수
+        let selectedZoneIdx = 4; // 기본 중앙
+        let selectedPitchType = 'FAST'; // FAST, SLIDER, CHANGEUP
+
+        // 스윙 시도 여부 감지 (볼 스윙 시 헛스윙 스트라이크 판단용)
+        let swingAttempted = false;
+
+        // --- 초기화 환경 설정 ---
+        function init() {
+            const container = document.getElementById('canvas-container');
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+
+            // 1. Scene 생성
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0a0f1d); // 야간 KBO 경기 분위기 어두운 네이비 스카이
+            scene.fog = new THREE.FogExp2(0x0a0f1d, 0.012);
+
+            // 2. Camera 설정
+            camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 1000);
+            updateCameraPosition();
+
+            // 3. Renderer 설정
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(width, height);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(renderer.domElement);
+
+            // 4. 광원 설정
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.45);
+            scene.add(ambientLight);
+
+            // 메인 스타디움 조명 (달빛 & 조명탑 연출)
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.7);
+            dirLight.position.set(30, 50, -10);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 1024;
+            dirLight.shadow.mapSize.height = 1024;
+            dirLight.shadow.bias = -0.001;
+            scene.add(dirLight);
+
+            // 5. 3D 경기장 배경 생성 (KBO 스탠드 및 전광판 포함)
+            createStadium();
+
+            // 6. 투수 마네킹 생성 (강화된 3D 피칭 동작 스킨 구조 포함)
+            createPitcher();
+
+            // 7. 타자 마네킹 생성
+            createBatter();
+
+            // 8. 배트 생성
+            createBat();
+
+            // 9. 야구공 생성
+            createBall();
+
+            // 로컬 스토리지 데이터 로드
+            if (localStorage.getItem('cpb_v26_best_score_dual')) {
+                bestScore = parseInt(localStorage.getItem('cpb_v26_best_score_dual'));
+                document.getElementById('best-val').innerText = bestScore;
+                document.getElementById('best-score-modal').innerText = bestScore;
+            }
+
+            // 이벤트 대응 바인딩
+            window.addEventListener('resize', onWindowResize, false);
+
+            container.addEventListener('mousedown', (e) => {
+                isDragging = true;
+                previousMousePosition = { x: e.clientX, y: e.clientY };
+            });
+
+            container.addEventListener('mousemove', (e) => {
+                if (!isDragging) return;
+                const deltaX = e.clientX - previousMousePosition.x;
+                const deltaY = e.clientY - previousMousePosition.y;
+
+                cameraTheta -= deltaX * 0.005;
+                cameraPhi = Math.max(0.1, Math.min(Math.PI / 2.1, cameraPhi - deltaY * 0.005));
+
+                updateCameraPosition();
+                previousMousePosition = { x: e.clientX, y: e.clientY };
+            });
+
+            window.addEventListener('mouseup', () => { isDragging = false; });
+
+            // 터치 대응
+            container.addEventListener('touchstart', (e) => {
+                if (e.touches.length === 1) {
+                    isDragging = true;
+                    previousMousePosition = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+                }
+            }, { passive: true });
+
+            container.addEventListener('touchmove', (e) => {
+                if (!isDragging || e.touches.length !== 1) return;
+                const deltaX = e.touches[0].clientX - previousMousePosition.x;
+                const deltaY = e.touches[0].clientY - previousMousePosition.y;
+
+                cameraTheta -= deltaX * 0.005;
+                cameraPhi = Math.max(0.1, Math.min(Math.PI / 2.1, cameraPhi - deltaY * 0.005));
+
+                updateCameraPosition();
+                previousMousePosition = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+            }, { passive: true });
+
+            container.addEventListener('touchend', () => { isDragging = false; });
+
+            // UI 요소 마운트
+            setupUIEvents();
+            updateBSOLeds(); // 초기 상태 LED 드로잉
+        }
+
+        // --- 카메라 위치 및 시점 조절 ---
+        function updateCameraPosition() {
+            if (currentMode === 'BATTER') {
+                const target = HOME_PLATE_POS.clone().add(new THREE.Vector3(0, 1.2, 0));
+                const x = target.x + cameraRadius * Math.sin(cameraPhi) * Math.sin(cameraTheta);
+                const y = target.y + cameraRadius * Math.cos(cameraPhi);
+                const z = target.z + cameraRadius * Math.sin(cameraPhi) * Math.cos(cameraTheta);
+
+                camera.position.set(x, y, z);
+                camera.lookAt(target);
+            } else {
+                const target = HOME_PLATE_POS.clone().add(new THREE.Vector3(0, 1.0, -5));
+                camera.position.set(0, 3.2, PITCHER_POS.z - 5); 
+                camera.lookAt(target);
+            }
+        }
+
+        function onWindowResize() {
+            const container = document.getElementById('canvas-container');
+            camera.aspect = container.clientWidth / container.clientHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(container.clientWidth, container.clientHeight);
+        }
+
+        // --- 3D 야구장 에셋 드로잉 (KBO 스타일 디자인 확장) ---
+        function createStadium() {
+            // 1. 외야 천연잔디 구역 (초록 바닥)
+            const grassGeo = new THREE.CylinderGeometry(90, 90, 1, 64);
+            const grassMat = new THREE.MeshStandardMaterial({ color: 0x1e4620, roughness: 0.95 }); // 짙은 녹색 KBO 그라운드 컬러
+            const grassField = new THREE.Mesh(grassGeo, grassMat);
+            grassField.position.y = -0.5;
+            grassField.receiveShadow = true;
+            scene.add(grassField);
+
+            // 2. 내야 흙 주위 구역 (오렌지 브라운)
+            const dirtGeo = new THREE.CylinderGeometry(23, 23, 1.05, 32);
+            const dirtMat = new THREE.MeshStandardMaterial({ color: 0xc27a3d, roughness: 0.95 }); 
+            const infieldDirt = new THREE.Mesh(dirtGeo, dirtMat);
+            infieldDirt.position.set(0, -0.49, -2);
+            infieldDirt.receiveShadow = true;
+            scene.add(infieldDirt);
+
+            // 잔디 내야 다이아몬드 아웃라인 연출을 위한 얇은 보조 플레이트들
+            const turfInnerGeo = new THREE.BoxGeometry(16, 1.07, 16);
+            const turfInnerMat = new THREE.MeshStandardMaterial({ color: 0x1e4620, roughness: 0.95 });
+            const turfInner = new THREE.Mesh(turfInnerGeo, turfInnerMat);
+            turfInner.position.set(0, -0.49, -10);
+            turfInner.rotation.y = Math.PI / 4;
+            scene.add(turfInner);
+
+            // 3. 홈플레이트
+            const homePlateGeo = new THREE.BoxGeometry(1.1, 0.05, 1.1);
+            const homePlateMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
+            homePlate = new THREE.Mesh(homePlateGeo, homePlateMat);
+            homePlate.position.copy(HOME_PLATE_POS);
+            homePlate.position.y = 0.02;
+            scene.add(homePlate);
+
+            // 4. 투수 마운드
+            const moundGeo = new THREE.CylinderGeometry(4.5, 4.5, 0.5, 32);
+            const mound = new THREE.Mesh(moundGeo, dirtMat);
+            mound.position.set(PITCHER_POS.x, -0.15, PITCHER_POS.z);
+            mound.receiveShadow = true;
+            scene.add(mound);
+
+            // 5. KBO 스타일 외야 컬러 펜스 (Gwangju Champions Field 다크 크롬 그린 느낌)
+            const fenceGeo = new THREE.CylinderGeometry(91, 91, 9, 32, 1, true, Math.PI, Math.PI); 
+            const fenceMat = new THREE.MeshStandardMaterial({ color: 0x06281e, roughness: 0.7, side: THREE.DoubleSide });
+            const outfieldFence = new THREE.Mesh(fenceGeo, fenceMat);
+            outfieldFence.position.set(0, 4, -45);
+            outfieldFence.rotation.y = Math.PI / 2;
+            scene.add(outfieldFence);
+
+            // 6. 외야 펜스 위 알록달록한 광고판들 (KBO 특유의 시각적 디테일)
+            const colors = [0xffd700, 0xef4444, 0x3b82f6, 0xffffff, 0x10b981];
+            for (let i = 0; i < 7; i++) {
+                const adGeo = new THREE.BoxGeometry(10, 3, 0.2);
+                const adMat = new THREE.MeshStandardMaterial({ color: colors[i % colors.length], roughness: 0.5 });
+                const adBoard = new THREE.Mesh(adGeo, adMat);
+                
+                // 외야 벽을 따라 부채꼴 곡선 배치 계산
+                const angle = -Math.PI / 4 + (i * (Math.PI / 12));
+                adBoard.position.set(Math.sin(angle) * 90.5, 4, -45 + (1 - Math.cos(angle)) * 90.5);
+                adBoard.rotation.y = angle;
+                scene.add(adBoard);
+            }
+
+            // 7. 대형 KBO 메인 전광판 (외야 센터 정중앙 상단)
+            const scoreboardGroup = new THREE.Group();
+            
+            // 전광판 프레임 (블랙/다크그레이 스틸구조)
+            const frameGeo = new THREE.BoxGeometry(25, 12, 1.5);
+            const frameMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.8 });
+            const frame = new THREE.Mesh(frameGeo, frameMat);
+            scoreboardGroup.add(frame);
+
+            // 전광판 녹색/검정 LED 스크린 페이스
+            const screenGeo = new THREE.BoxGeometry(23.5, 10.5, 0.4);
+            const screenMat = new THREE.MeshStandardMaterial({ color: 0x022c22, emissive: 0x011c15, roughness: 0.9 });
+            const screen = new THREE.Mesh(screenGeo, screenMat);
+            screen.position.z = 0.6;
+            scoreboardGroup.add(screen);
+
+            // 기둥 지지대 두 개
+            const poleGeo = new THREE.CylinderGeometry(0.5, 0.5, 15, 8);
+            const poleMat = new THREE.MeshStandardMaterial({ color: 0x374151 });
+            const pole1 = new THREE.Mesh(poleGeo, poleMat);
+            pole1.position.set(-6, -10, 0);
+            const pole2 = pole1.clone();
+            pole2.position.set(6, -10, 0);
+            scoreboardGroup.add(pole1);
+            scoreboardGroup.add(pole2);
+
+            scoreboardGroup.position.set(0, 16, -44.5);
+            scene.add(scoreboardGroup);
+
+            // 8. 화려한 스타디움 라이트 타워 (Stadium Light Towers x4)
+            createLightTower(-45, 25, -35); // 좌외야 뒤
+            createLightTower(45, 25, -35);  // 우외야 뒤
+            createLightTower(-35, 25, 15);  // 좌내야 측면
+            createLightTower(35, 25, 15);   // 우내야 측면
+
+            // 9. 관람 스탠드 시트 존 (Infield Spectator Stands)
+            createSpectatorStands();
+        }
+
+        // --- KBO 야간 구장용 LED 라이트 타워 생성 ---
+        function createLightTower(x, y, z) {
+            const towerGroup = new THREE.Group();
+
+            // 철골 기둥 구조
+            const pillarGeo = new THREE.CylinderGeometry(0.4, 0.7, 30, 8);
+            const pillarMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, metalness: 0.6, roughness: 0.4 });
+            const pillar = new THREE.Mesh(pillarGeo, pillarMat);
+            pillar.position.y = 15;
+            towerGroup.add(pillar);
+
+            // 상단 가로 라이트 프레임 (3x2 배열 라이트 박스)
+            const boxGeo = new THREE.BoxGeometry(6, 3, 0.8);
+            const box = new THREE.Mesh(boxGeo, pillarMat);
+            box.position.y = 30;
+            towerGroup.add(box);
+
+            // 6개의 눈부신 야구장 라이트 전구 표현 (스피어 방출형 매테리얼)
+            const bulbGeo = new THREE.SphereGeometry(0.5, 8, 8);
+            const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffffff }); // 형광 백색으로 발광하는 라이팅 형상화
+            
+            for (let row = -0.8; row <= 0.8; row += 1.6) {
+                for (let col = -2; col <= 2; col += 2) {
+                    const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+                    bulb.position.set(col, 30 + row, 0.4);
+                    towerGroup.add(bulb);
+                }
+            }
+
+            towerGroup.position.set(x, 0, z);
+            // 전구 패널들이 그라운드 중심(홈/마운드)을 비추도록 방향 살짝 보정 회전
+            towerGroup.lookAt(0, 0, -10);
+            scene.add(towerGroup);
+        }
+
+        // --- 주황빛 KBO 관중석 시트 스탠드 묘사 ---
+        function createSpectatorStands() {
+            // 홈플레이트 좌우 뒤편으로 대형 그랜드 스탠드(관중석) 계단식 레이아웃 추가
+            const standMat = new THREE.MeshStandardMaterial({ color: 0xc2410c, roughness: 0.9 }); // KBO에 많이 쓰이는 오렌지/레드 시트색
+            
+            for (let i = 0; i < 4; i++) {
+                const stepHeight = 1.5;
+                const standGeo = new THREE.BoxGeometry(40, stepHeight, 4);
+                const stand = new THREE.Mesh(standGeo, standMat);
+                
+                // 뒤로 갈수록 점점 높아지는 계단식 단상 구현
+                stand.position.set(-25 - (i * 2), (i * stepHeight) + 0.5, 12 + (i * 2.5));
+                stand.rotation.y = Math.PI / 6; // 3루 응원석 각도 회전
+                scene.add(stand);
+
+                const standOpponent = stand.clone();
+                standOpponent.position.x = 25 + (i * 2);
+                standOpponent.rotation.y = -Math.PI / 6; // 1루 응원석 각도 회전
+                scene.add(standOpponent);
+            }
+        }
+
+        // --- 투수 3D 정밀 구조 생성 (동적 팔 구조 적용) ---
+        function createPitcher() {
+            pitcher = new THREE.Group();
+
+            // 몸통 (KIA 타이거즈 원정 유니폼 - 레드컬러 상의)
+            const bodyGeo = new THREE.CylinderGeometry(0.4, 0.3, 1.5, 8);
+            const bodyMat = new THREE.MeshStandardMaterial({ color: 0xda291c }); // KIA 타이거즈 홈/원정 레드 유니폼
+            const body = new THREE.Mesh(bodyGeo, bodyMat);
+            body.position.y = 0.75;
+            body.castShadow = true;
+            pitcher.add(body);
+
+            // 머리 (검정 헬멧/모자)
+            const headGeo = new THREE.SphereGeometry(0.3, 16, 16);
+            const headMat = new THREE.MeshStandardMaterial({ color: 0x111827 }); 
+            const head = new THREE.Mesh(headGeo, headMat);
+            head.position.y = 1.7;
+            head.castShadow = true;
+            pitcher.add(head);
+
+            // 왼팔 (글러브 장착형, 가슴 앞에 위치하여 대기)
+            const leftArmGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.8, 8);
+            const leftArmMat = new THREE.MeshStandardMaterial({ color: 0xda291c });
+            const leftArm = new THREE.Mesh(leftArmGeo, leftArmMat);
+            leftArm.position.set(-0.5, 1.1, 0.2);
+            leftArm.rotation.set(0.5, 0, 0.5);
+            pitcher.add(leftArm);
+
+            // 브라운 야구 글러브 생성
+            const gloveGeo = new THREE.BoxGeometry(0.25, 0.25, 0.25);
+            const gloveMat = new THREE.MeshStandardMaterial({ color: 0x78350f }); // 갈색 글러브
+            const glove = new THREE.Mesh(gloveGeo, gloveMat);
+            glove.position.set(-0.5, 0.8, 0.4);
+            pitcher.add(glove);
+
+            // 오른팔 (던지는 팔 - 애니메이션 제어용 피벗 그룹 설계)
+            pitcherRightArm = new THREE.Group();
+            pitcherRightArm.position.set(0.5, 1.3, 0); // 어깨 위치를 회전축 피벗으로 고정
+
+            const armGeo = new THREE.CylinderGeometry(0.07, 0.07, 0.9, 8);
+            const arm = new THREE.Mesh(armGeo, leftArmMat);
+            arm.position.y = -0.45; // 아래 방향으로 길이 오프셋 배치
+            arm.castShadow = true;
+            pitcherRightArm.add(arm);
+
+            // 오른손 (투구용 야구공을 쥐고 있는 피칭 손)
+            const handGeo = new THREE.SphereGeometry(0.1, 8, 8);
+            const handMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+            pitcherHand = new THREE.Mesh(handGeo, handMat);
+            pitcherHand.position.y = -0.95; // 팔 실린더 끝단에 장착
+            pitcherRightArm.add(pitcherHand);
+
+            // 기본 대기 회전 자세 설정
+            pitcherRightArm.rotation.x = -Math.PI / 2; // 가슴 앞쪽으로 향하게 대기
+            pitcher.add(pitcherRightArm);
+
+            // 하체 양다리 (화이트 팬츠 매핑)
+            const legGeo = new THREE.CylinderGeometry(0.15, 0.12, 1.0, 8);
+            const legMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }); // 흰색 유니폼 하의
+            const leftLeg = new THREE.Mesh(legGeo, legMat);
+            leftLeg.position.set(-0.22, -0.2, 0);
+            leftLeg.castShadow = true;
+            pitcher.add(leftLeg);
+
+            const rightLeg = leftLeg.clone();
+            rightLeg.position.x = 0.22;
+            pitcher.add(rightLeg);
+
+            pitcher.position.copy(PITCHER_POS);
+            pitcher.position.y = 0.5; // 마운드 높이 감안한 Y축 오프셋
+            scene.add(pitcher);
+        }
+
+        function createBatter() {
+            const batterGroup = new THREE.Group();
+            const bodyGeo = new THREE.CylinderGeometry(0.4, 0.3, 1.5, 8);
+            const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf3f4f6 }); // 화이트 원정/홈 저지
+            const body = new THREE.Mesh(bodyGeo, bodyMat);
+            body.position.y = 0.75;
+            body.castShadow = true;
+            batterGroup.add(body);
+
+            const headGeo = new THREE.SphereGeometry(0.3, 16, 16);
+            const headMat = new THREE.MeshStandardMaterial({ color: 0xda291c }); 
+            const head = new THREE.Mesh(headGeo, headMat);
+            head.position.y = 1.7;
+            head.castShadow = true;
+            batterGroup.add(head);
+
+            batterGroup.position.set(HOME_PLATE_POS.x - 1.2, 0, HOME_PLATE_POS.z);
+            scene.add(batterGroup);
+            batter = batterGroup;
+        }
+
+        function createBat() {
+            const batGroup = new THREE.Group();
+            const gripGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.8, 8);
+            const gripMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.8 }); 
+            const grip = new THREE.Mesh(gripGeo, gripMat);
+            grip.position.y = -0.4;
+            grip.castShadow = true;
+            batGroup.add(grip);
+
+            const barrelGeo = new THREE.CylinderGeometry(0.09, 0.05, 1.2, 8);
+            const barrelMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.6 }); 
+            const barrel = new THREE.Mesh(barrelGeo, barrelMat);
+            barrel.position.y = 0.6;
+            barrel.castShadow = true;
+            batGroup.add(barrel);
+
+            resetBatPosition();
+            scene.add(batGroup);
+            bat = batGroup;
+        }
+
+        function resetBatPosition() {
+            if (!bat) return;
+            bat.position.set(HOME_PLATE_POS.x + 1.2, HOME_PLATE_POS.y + 1.2, HOME_PLATE_POS.z);
+            bat.rotation.copy(batOriginRotation);
+        }
+
+        function createBall() {
+            const ballGeo = new THREE.SphereGeometry(0.12, 16, 16);
+            const ballMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 });
+            ball = new THREE.Mesh(ballGeo, ballMat);
+            ball.castShadow = true;
+            ball.position.copy(PITCHER_POS); 
+            ball.position.y = -5; 
+            scene.add(ball);
+        }
+
+        // --- BSO LED 전광판 드로잉 동기화 ---
+        function updateBSOLeds() {
+            // Ball
+            for (let i = 1; i <= 3; i++) {
+                const led = document.getElementById(`led-b${i}`);
+                if (balls >= i) {
+                    led.className = "w-3 h-3 rounded-full led-ball transition-all duration-200";
+                } else {
+                    led.className = "w-3 h-3 rounded-full led-off transition-all duration-200";
+                }
+            }
+            // Strike
+            for (let i = 1; i <= 2; i++) {
+                const led = document.getElementById(`led-s${i}`);
+                if (strikes >= i) {
+                    led.className = "w-3 h-3 rounded-full led-strike transition-all duration-200";
+                } else {
+                    led.className = "w-3 h-3 rounded-full led-off transition-all duration-200";
+                }
+            }
+            // Out
+            for (let i = 1; i <= 3; i++) {
+                const led = document.getElementById(`led-o${i}`);
+                if (outs >= i) {
+                    led.className = "w-3 h-3 rounded-full led-out transition-all duration-200";
+                } else {
+                    led.className = "w-3 h-3 rounded-full led-off transition-all duration-200";
+                }
+            }
+        }
+
+        // --- 정식 이닝 공수 전환 및 이닝 매치 게임 규칙 ---
+        function handleInningTransition() {
+            if (isTopInning) {
+                // 초(공격) -> 말(수비) 교대
+                isTopInning = false;
+                showTransition(
+                    "공수 교대 (Change Sides)",
+                    `${currentInning}회 초 공격이 종료되었습니다. 이제 ${currentInning}회 말 타이거즈 수비(투수 모드)를 시작합니다!`,
+                    () => {
+                        switchMode('PITCHER');
+                        startInningReset();
+                    }
+                );
+            } else {
+                // 말(수비) -> 다음 이닝 초(공격) 교대
+                isTopInning = true;
+                currentInning++;
+
+                if (currentInning > 3) {
+                    // 최종 3회 경기 종료 및 스코어 연출 판정
+                    endInningGame();
+                } else {
+                    showTransition(
+                        "이닝 교대 (Change Inning)",
+                        `${currentInning - 1}회가 모두 종료되었습니다. ${currentInning}회 초 타이거즈의 새로운 공격(타자 모드)을 맞이하세요!`,
+                        () => {
+                            switchMode('BATTER');
+                            startInningReset();
+                        }
+                    );
+                }
+            }
+        }
+
+        function showTransition(title, desc, onConfirm) {
+            const modal = document.getElementById('modal-transition');
+            document.getElementById('transition-title').innerText = title;
+            document.getElementById('transition-desc').innerText = desc;
+            
+            const btn = document.getElementById('btn-transition-confirm');
+            const newBtn = btn.cloneNode(true);
+            btn.parentNode.replaceChild(newBtn, btn);
+
+            newBtn.addEventListener('click', () => {
+                modal.classList.add('hidden');
+                onConfirm();
+            });
+
+            modal.classList.remove('hidden');
+        }
+
+        function startInningReset() {
+            strikes = 0;
+            balls = 0;
+            outs = 0;
+            updateBSOLeds();
+            resetPitchButton();
+            gameState = 'IDLE';
+        }
+
+        // 최종 매치 종료 스코어 비교 화면 처리
+        function endInningGame() {
+            gameState = 'ENDED';
+            ballActive = false;
+            
+            document.getElementById('btn-pitch').classList.add('hidden');
+            document.getElementById('btn-throw-pitch').classList.add('hidden');
+            document.getElementById('btn-swing').classList.add('opacity-50', 'cursor-not-allowed');
+            document.getElementById('btn-swing').disabled = true;
+            document.getElementById('btn-restart').classList.remove('hidden');
+
+            let resultTitle = "";
+            let resultDesc = "";
+
+            if (playerScore > opponentScore) {
+                resultTitle = `경기 우승! <span class="text-yellow-400">WIN</span>`;
+                resultDesc = `대단한 투타 활약입니다!<br>최종 스코어 <strong>${playerScore} : ${opponentScore}</strong>로 승리했습니다.`;
+            } else if (playerScore < opponentScore) {
+                resultTitle = `경기 종료 <span class="text-red-500">LOSE</span>`;
+                resultDesc = `아쉽게 패배했습니다.<br>최종 스코어 <strong>${playerScore} : ${opponentScore}</strong>로 경기가 끝났습니다.`;
+            } else {
+                resultTitle = `무승부 매치 <span class="text-gray-400">DRAW</span>`;
+                resultDesc = `치열한 혈투였습니다.<br>최종 스코어 <strong>${playerScore} : ${opponentScore}</strong>로 무승부입니다.`;
+            }
+
+            document.getElementById('modal-title').innerHTML = resultTitle;
+            document.getElementById('modal-desc').innerHTML = resultDesc;
+            document.getElementById('best-score-modal').innerText = bestScore;
+            document.getElementById('btn-start-game').innerText = "새 경기 시작하기";
+            document.getElementById('modal-start').classList.remove('hidden');
+        }
+
+        // --- 메인 갱신 루프 ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // 3D 투수 투구 팔 스윙 & 릴리즈 물리 애니메이션 로직
+            if (pitcherThrowing) {
+                pitcherThrowProgress += 0.05; // 투구 애니메이션 재생 스피드
+
+                if (pitcherThrowProgress < 1.0) {
+                    // Phase 1: 와인드업 힘 충전 단계 (0.00 ~ 0.35) -> 투구 손을 크게 뒤로 제침
+                    if (pitcherThrowProgress < 0.35) {
+                        let t = pitcherThrowProgress / 0.35;
+                        pitcherRightArm.rotation.x = THREE.MathUtils.lerp(-Math.PI / 2, Math.PI / 3, t);
+                    }
+                    // Phase 2: 채찍 피칭 채기 및 릴리즈 딜레이 단계 (0.35 ~ 0.65) -> 앞으로 빠르게 후려침
+                    else if (pitcherThrowProgress < 0.65) {
+                        let t = (pitcherThrowProgress - 0.35) / 0.30;
+                        pitcherRightArm.rotation.x = THREE.MathUtils.lerp(Math.PI / 3, -Math.PI, t);
+
+                        // 릴리즈 최고 정점 타이밍에 맞추어 실제 야구공을 손끝에서 이탈 발사시킴!
+                        if (!ballReleased && pitcherThrowProgress >= 0.52) {
+                            ballReleased = true;
+                            releaseBallFromHand();
+                        }
+                    }
+                    // Phase 3: 팔로스루 및 회복 단계 (0.65 ~ 1.00) -> 던진 후 부드럽게 원래 대기 자세 회복
+                    else {
+                        let t = (pitcherThrowProgress - 0.65) / 0.35;
+                        pitcherRightArm.rotation.x = THREE.MathUtils.lerp(-Math.PI, -Math.PI / 2, t);
+                    }
+                } else {
+                    // 애니메이션 종료 처리 후 대기자세 정렬
+                    pitcherThrowing = false;
+                    pitcherRightArm.rotation.x = -Math.PI / 2;
+                }
+            }
+
+            // 1. 야구공 비행 물리 연출
+            if (ballActive) {
+                ball.position.add(ballVelocity);
+
+                // 변화구 무브먼트 구현
+                if (gameState === 'PITCHING') {
+                    if (selectedPitchType === 'SLIDER') {
+                        if (ball.position.z > -10) {
+                            ballVelocity.x += 0.005; // 부드럽게 옆으로 휘기
+                        }
+                    } else if (selectedPitchType === 'CHANGEUP') {
+                        if (ball.position.z > -10) {
+                            ballVelocity.y -= 0.004; // 낙차 큰 싱킹 효과
+                        }
+                    }
+                }
+
+                ball.rotation.x += 0.2;
+                ball.rotation.y += 0.1;
+
+                // 홈플레이트를 뒤로 통과한 미스 샷 케이스
+                if (ball.position.z > HOME_PLATE_POS.z + 5) {
+                    ballActive = false;
+                    processStrikeOrBallSystem();
+                }
+            }
+
+            // 2. 배트 스윙 애니메이션
+            if (batSwinging) {
+                batSwingProgress += 0.14; 
+
+                if (batSwingProgress < Math.PI) {
+                    bat.rotation.y = batOriginRotation.y - Math.sin(batSwingProgress) * 2.8;
+                    bat.rotation.x = batOriginRotation.x + Math.sin(batSwingProgress) * 0.4;
+
+                    // 타격 교차 범위 체크
+                    if (currentMode === 'BATTER' && ballActive && !hitProcessed && batSwingProgress > Math.PI / 2) {
+                        checkHitTiming();
+                    }
+                } else {
+                    batSwinging = false;
+                    batSwingProgress = 0;
+                    resetBatPosition();
+                }
+            }
+
+            // 3. AI의 자동 타격 지능 (투수 수비 모드일 때 작동)
+            if (currentMode === 'PITCHER' && ballActive && gameState === 'PITCHING' && !hitProcessed) {
+                const ballZ = ball.position.z;
+                const targetZ = HOME_PLATE_POS.z;
+
+                if (ballZ > targetZ - 1.8 && ballZ < targetZ - 0.5) {
+                    decideAISwing();
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // --- [공수 공통] 와인드업 모션 가동 지령 트리거 ---
+        function initiatePitchMotion(velocityVector) {
+            gameState = 'PITCHING';
+            ballActive = false; // 오른손 끝에서 릴리즈 되기 전까지 발사 대기
+            hitProcessed = false;
+            swingAttempted = false;
+            hideJudge();
+
+            // 와인드업 애니메이션 개시 준비
+            pitcherThrowing = true;
+            pitcherThrowProgress = 0;
+            ballReleased = false;
+
+            // 투구 공을 보이지 않게 투수 발밑에 임시 숨김
+            ball.position.set(0, -5, 0);
+
+            // 공이 릴리즈되는 순간 발사될 벡터를 대기공간에 예약 세팅
+            pendingBallVelocity.copy(velocityVector);
+        }
+
+        // 투수의 스윙 가속도 손끝 위치에서 야구공 릴리즈 동기화 함수
+        function releaseBallFromHand() {
+            // 투수 오른손의 3D 공간 상 월드 좌표를 즉각 취득
+            const handWorldPos = new THREE.Vector3();
+            pitcherHand.getWorldPosition(handWorldPos);
+
+            // 손끝 정확한 이탈 위치에 야구공 리셋
+            ball.position.copy(handWorldPos);
+            
+            // 공 비행 물리 엔진 시동
+            ballActive = true;
+            ballVelocity.copy(pendingBallVelocity);
+        }
+
+        // --- 타자 모드: 투구 던지기 개시 (와인드업 거쳐 릴리즈) ---
+        function pitchBall() {
+            if (gameState === 'ENDED') return;
+            if (ballActive || pitcherThrowing) return; 
+
+            const pitchTypes = ['FAST', 'SLIDER', 'CHANGEUP'];
+            selectedPitchType = pitchTypes[Math.floor(Math.random() * pitchTypes.length)];
+
+            let speedZ = 0.55;
+            let curveX = (Math.random() - 0.5) * 0.01;
+            let sinkerY = -0.01;
+
+            if (selectedPitchType === 'FAST') {
+                speedZ = 0.72; 
+            } else if (selectedPitchType === 'SLIDER') {
+                speedZ = 0.52;
+                curveX = -0.015; 
+            } else if (selectedPitchType === 'CHANGEUP') {
+                speedZ = 0.45; 
+                sinkerY = -0.005;
+            }
+
+            const calculatedVelocity = new THREE.Vector3(curveX, sinkerY, speedZ);
+
+            // [와인드업 개시]
+            initiatePitchMotion(calculatedVelocity);
+
+            document.getElementById('btn-pitch').classList.add('opacity-50', 'cursor-not-allowed');
+            document.getElementById('btn-pitch').disabled = true;
+        }
+
+        // --- 투수 모드: 플레이어 피칭 제구 발사 (와인드업 거쳐 릴리즈) ---
+        function throwPlayerPitch() {
+            if (gameState === 'ENDED') return;
+            if (ballActive || pitcherThrowing) return;
+
+            // 9분할 인덱스 맵
+            let targetX = 0;
+            let targetY = 1.2;
+
+            const col = selectedZoneIdx % 3;
+            const row = Math.floor(selectedZoneIdx / 3);
+
+            if (col === 0) targetX = -0.6; 
+            else if (col === 2) targetX = 0.6;
+
+            if (row === 0) targetY = 1.8; 
+            else if (row === 2) targetY = 0.7; 
+
+            const targetPos = new THREE.Vector3(targetX, targetY, HOME_PLATE_POS.z);
+            const throwDistance = targetPos.z - PITCHER_POS.z;
+            
+            let steps = 45; 
+            if (selectedPitchType === 'FAST') steps = 35;
+            else if (selectedPitchType === 'CHANGEUP') steps = 60;
+
+            const velZ = throwDistance / steps;
+            const velX = (targetPos.x - PITCHER_POS.x) / steps;
+            const velY = (targetPos.y - 1.6) / steps;
+
+            const calculatedVelocity = new THREE.Vector3(velX, velY, velZ);
+
+            // [와인드업 개시]
+            initiatePitchMotion(calculatedVelocity);
+
+            document.getElementById('btn-throw-pitch').classList.add('opacity-50', 'cursor-not-allowed');
+            document.getElementById('btn-throw-pitch').disabled = true;
+        }
+
+        // --- 타자 모드: 플레이어 스윙 리액션 ---
+        function swingBat() {
+            if (gameState === 'ENDED') return;
+            if (batSwinging) return; 
+
+            batSwinging = true;
+            batSwingProgress = 0;
+            swingAttempted = true; // 스윙 시도함 기록
+        }
+
+        // --- 타자 모드: 배트와 야구공의 마찰 타이밍 분석 ---
+        function checkHitTiming() {
+            const ballZ = ball.position.z;
+            const targetZ = HOME_PLATE_POS.z;
+            const threshold = 1.3; 
+
+            const distance = Math.abs(ballZ - targetZ);
+
+            if (distance < threshold) {
+                hitProcessed = true;
+                ballActive = false;
+
+                // 공이 스트라이크 존 안쪽인지 바깥쪽(볼)인지 판별
+                const ballX = ball.position.x;
+                const ballY = ball.position.y;
+                const isInsideStrikeZone = Math.abs(ballX) <= 0.85 && ballY >= 0.55 && ballY <= 1.95;
+
+                if (!isInsideStrikeZone) {
+                    // 스트라이크 존 밖의 '볼' 공을 억지로 때린 경우 -> 무조건 파울(FOUL)로 판정
+                    triggerHit('FOUL');
+                } else {
+                    // 스트라이크 존 안의 공을 제대로 타이밍 맞춰 친 경우 -> 정상 타이밍 판정
+                    if (distance < 0.28) {
+                        triggerHit('HOMERUN');
+                    } else if (distance < 0.75) {
+                        triggerHit('HIT');
+                    } else {
+                        triggerHit('FOUL');
+                    }
+                }
+            }
+        }
+
+        // --- 투수 모드: AI 배터 스윙 알고리즘 ---
+        function decideAISwing() {
+            hitProcessed = true; 
+
+            let swingProbability = 0.65; 
+            let contactProbability = 0.55; 
+
+            const hotZones = [1, 3, 4, 5, 7];
+            if (hotZones.includes(selectedZoneIdx)) {
+                swingProbability += 0.2;
+                contactProbability += 0.25;
+            } else {
+                swingProbability -= 0.15; 
+                contactProbability -= 0.2;
+            }
+
+            if (selectedPitchType === 'SLIDER') {
+                contactProbability -= 0.15; 
+            } else if (selectedPitchType === 'CHANGEUP') {
+                contactProbability -= 0.2; 
+            }
+
+            const randSwing = Math.random();
+            const randContact = Math.random();
+
+            if (randSwing <= swingProbability) {
+                // AI 스윙 발동
+                batSwinging = true;
+                batSwingProgress = 0;
+                swingAttempted = true; // AI도 스윙 시도로 판정
+
+                setTimeout(() => {
+                    if (randContact <= contactProbability) {
+                        ballActive = false;
+                        const hitRand = Math.random();
+                        if (hitRand > 0.8) {
+                            triggerHit('HOMERUN'); // 투수로써 피홈런 허용
+                        } else if (hitRand > 0.4) {
+                            triggerHit('HIT'); // 피안타 허용
+                        } else {
+                            triggerHit('FOUL'); // 파울 처리
+                        }
+                    } else {
+                        // AI 헛스윙!
+                        ballActive = false;
+                        processStrikeOrBallSystem(true); 
+                    }
+                }, 100);
+            }
+        }
+
+        // --- 공통 스트라이크 및 볼 전격 판정 엔진 ---
+        function processStrikeOrBallSystem(forcedSwingStrike = false) {
+            // 1. 강제 헛스윙 스트라이크 지령이 떨어졌거나, 
+            //    타자 모드에서 플레이어가 배트를 휘둘렀으나 안 맞고 공이 넘어간 경우 (헛스윙 스트라이크)
+            if (forcedSwingStrike || (currentMode === 'BATTER' && swingAttempted)) {
+                applyStrike();
+                resetPitchButton();
+                return;
+            }
+
+            // 2. 루킹 판정 (스윙을 안 하고 가만히 지나간 공에 대한 존 판독)
+            const ballX = ball.position.x;
+            const ballY = ball.position.y;
+
+            // 가상의 가로세로 스트라이크 마진 영역 설정
+            const isInsideStrikeZone = Math.abs(ballX) <= 0.85 && ballY >= 0.55 && ballY <= 1.95;
+
+            if (isInsideStrikeZone) {
+                applyStrike();
+            } else {
+                applyBall();
+            }
+
+            resetPitchButton();
+        }
+
+        // 스트라이크 누적 처리 함수
+        function applyStrike() {
+            strikes++;
+            showJudge('STRIKE!', 'text-yellow-400');
+            
+            if (strikes >= 3) {
+                // 삼진 아웃 달성!
+                applyOut();
+                strikes = 0;
+                balls = 0;
+            }
+            updateBSOLeds();
+        }
+
+        // 볼 누적 처리 함수
+        function applyBall() {
+            balls++;
+            showJudge('BALL', 'text-green-500');
+
+            if (balls >= 4) {
+                // 사사구(볼넷)로 출루 허용 및 득점 처리
+                showJudge('BASE ON BALLS', 'text-blue-400');
+                if (currentMode === 'BATTER') {
+                    playerScore += 1; // 플레이어 공격 시 득점 플러스
+                } else {
+                    opponentScore += 1; // 플레이어 수비 시 실점 플러스
+                }
+                strikes = 0;
+                balls = 0;
+                syncScoreDisplay();
+                triggerHighscoreCheck();
+            }
+            updateBSOLeds();
+        }
+
+        // 아웃카운트 증가 처리 (노아웃 -> 쓰리아웃 시스템 적용)
+        function applyOut() {
+            outs++;
+            showJudge('OUT!', 'text-red-500');
+
+            if (outs >= maxOuts) {
+                updateBSOLeds(); // 3아웃 적색 LED 전부 표기
+                setTimeout(() => {
+                    handleInningTransition(); // 3아웃 도달 시 공수 교대 발동
+                }, 1000);
+            } else {
+                updateBSOLeds();
+            }
+        }
+
+        // --- 타격 성공/파울 등의 카운트 제어 ---
+        function triggerHit(type) {
+            let hitPower = 1.0;
+            let flyAngleY = 0.3; 
+            let pullAngleX = (Math.random() - 0.5) * 1.5; 
+
+            if (type === 'HOMERUN') {
+                showJudge('HOME RUN!', 'text-yellow-400');
+                if (currentMode === 'BATTER') {
+                    playerScore += 3; // 홈런 점수 3점 추가
+                } else {
+                    opponentScore += 3; // 피홈런으로 실점 추가
+                }
+                hitPower = 2.0;
+                flyAngleY = 0.6 + Math.random() * 0.2; 
+                
+                if (currentMode === 'BATTER') {
+                    cameraTheta = Math.PI; 
+                    updateCameraPosition();
+                }
+                // 주자 일소 리셋
+                strikes = 0;
+                balls = 0;
+
+            } else if (type === 'HIT') {
+                showJudge('HIT!', 'text-green-400');
+                if (currentMode === 'BATTER') {
+                    playerScore += 1;
+                } else {
+                    opponentScore += 1; // 피안타 실점
+                }
+                hitPower = 1.2;
+                flyAngleY = 0.2 + Math.random() * 0.2; 
+                strikes = 0;
+                balls = 0;
+
+            } else if (type === 'FOUL') {
+                showJudge('FOUL', 'text-gray-400');
+                // 파울 규칙: 2스트라이크 전까지만 스트라이크 적용, 이후에는 카운트 보존
+                if (strikes < 2) {
+                    strikes++;
+                }
+                hitPower = 0.5;
+                flyAngleY = 0.8; 
+                pullAngleX = Math.random() > 0.5 ? -2.0 : 2.0; 
+            }
+
+            syncScoreDisplay();
+            triggerHighscoreCheck();
+            updateBSOLeds();
+
+            if (outs >= maxOuts) {
+                handleInningTransition();
+            } else {
+                ballActive = true;
+                ballVelocity.set(pullAngleX, flyAngleY, -hitPower);
+                resetPitchButton();
+            }
+        }
+
+        function syncScoreDisplay() {
+            document.getElementById('score-player').innerText = playerScore;
+            document.getElementById('score-opponent').innerText = opponentScore;
+        }
+
+        function triggerHighscoreCheck() {
+            const currentTotal = playerScore;
+            if (currentTotal > bestScore) {
+                bestScore = currentTotal;
+                document.getElementById('best-val').innerText = bestScore;
+                localStorage.setItem('cpb_v26_best_score_dual', bestScore);
+            }
+        }
+
+        function resetPitchButton() {
+            if (gameState === 'ENDED') return;
+            setTimeout(() => {
+                const btnPitch = document.getElementById('btn-pitch');
+                const btnThrow = document.getElementById('btn-throw-pitch');
+
+                btnPitch.classList.remove('opacity-50', 'cursor-not-allowed');
+                btnPitch.disabled = false;
+
+                btnThrow.classList.remove('opacity-50', 'cursor-not-allowed');
+                btnThrow.disabled = false;
+
+                gameState = 'IDLE';
+                ballActive = false;
+            }, 1200);
+        }
+
+        function showJudge(text, colorClass) {
+            const container = document.getElementById('judge-container');
+            const targetSpan = document.getElementById('judge-text');
+            
+            targetSpan.className = "text-5xl md:text-7xl font-extrabold italic uppercase tracking-wider filter drop-shadow-lg " + colorClass;
+            targetSpan.innerText = text;
+
+            container.classList.remove('hidden');
+            container.classList.remove('judge-pop');
+            void container.offsetWidth; 
+            container.classList.add('judge-pop');
+        }
+
+        function hideJudge() {
+            document.getElementById('judge-container').classList.add('hidden');
+        }
+
+        // --- 신규 게임 리액션 ---
+        function startNewGame() {
+            playerScore = 0;
+            opponentScore = 0;
+            currentInning = 1;
+            isTopInning = true;
+            strikes = 0;
+            balls = 0;
+            outs = 0; // 노아웃 초기화!
+
+            syncScoreDisplay();
+            updateBSOLeds();
+            switchMode('BATTER'); // 타자(공격) 모드부터 힘차게 출발!
+
+            document.getElementById('btn-swing').classList.remove('opacity-50', 'cursor-not-allowed');
+            document.getElementById('btn-swing').disabled = false;
+            document.getElementById('btn-restart').classList.add('hidden');
+
+            document.getElementById('modal-start').classList.add('hidden');
+            hideJudge();
+
+            cameraTheta = Math.PI / 2;
+            cameraPhi = Math.PI / 2.3;
+            updateCameraPosition();
+            resetBatPosition();
+            gameState = 'IDLE';
+        }
+
+        // --- UI 전용 이벤트 구독 ---
+        function setupUIEvents() {
+            // 상단 이닝 매치의 정합성을 위해 탭 토글은 정식 룰 아래 가림/수동 제어로 바인딩 제거하고,
+            // 디자인 일관성 유지를 위해 현재 모드의 스타일 정보만 탭에 맞추어 표현
+            document.getElementById('mode-batter-btn').addEventListener('click', () => {
+                // 게임 진행 시 공수 교대는 이닝 시스템에 위임하지만, 시점 테스트를 원할 수 있으므로 강제 세팅 지원
+                switchMode('BATTER');
+                startInningReset();
+            });
+            document.getElementById('mode-pitcher-btn').addEventListener('click', () => {
+                switchMode('PITCHER');
+                startInningReset();
+            });
+
+            document.getElementById('btn-start-game').addEventListener('click', startNewGame);
+            document.getElementById('btn-pitch').addEventListener('click', pitchBall);
+            document.getElementById('btn-swing').addEventListener('click', swingBat);
+            document.getElementById('btn-throw-pitch').addEventListener('click', throwPlayerPitch);
+            document.getElementById('btn-restart').addEventListener('click', startNewGame);
+
+            // 9분할 제구 존 선택 동작
+            const strikeCells = document.querySelectorAll('.strike-zone-cell');
+            strikeCells.forEach(cell => {
+                cell.addEventListener('click', (e) => {
+                    strikeCells.forEach(c => c.classList.remove('selected'));
+                    e.target.classList.add('selected');
+                    selectedZoneIdx = parseInt(e.target.getAttribute('data-idx'));
+                });
+            });
+
+            // 피칭 종류 탭
+            const fBtn = document.getElementById('pitch-type-fast');
+            const sBtn = document.getElementById('pitch-type-slide');
+            const cBtn = document.getElementById('pitch-type-change');
+
+            function resetPitchTypeButtons() {
+                const inactiveClass = "flex-1 bg-gray-800 text-gray-300 hover:text-white font-bold text-xs py-2 rounded-lg border border-gray-700";
+                fBtn.className = inactiveClass;
+                sBtn.className = inactiveClass;
+                cBtn.className = inactiveClass;
+            }
+
+            fBtn.addEventListener('click', () => {
+                resetPitchTypeButtons();
+                fBtn.className = "flex-1 bg-red-700 text-white font-bold text-xs py-2 rounded-lg border border-red-500";
+                selectedPitchType = 'FAST';
+            });
+
+            sBtn.addEventListener('click', () => {
+                resetPitchTypeButtons();
+                sBtn.className = "flex-1 bg-red-700 text-white font-bold text-xs py-2 rounded-lg border border-red-500";
+                selectedPitchType = 'SLIDER';
+            });
+
+            cBtn.addEventListener('click', () => {
+                resetPitchTypeButtons();
+                cBtn.className = "flex-1 bg-red-700 text-white font-bold text-xs py-2 rounded-lg border border-red-500";
+                selectedPitchType = 'CHANGEUP';
+            });
+
+            // 스페이스바 조작 연동
+            window.addEventListener('keydown', (e) => {
+                if (e.code === 'Space') {
+                    if (currentMode === 'BATTER') {
+                        swingBat();
+                    } else {
+                        throwPlayerPitch();
+                    }
+                    e.preventDefault(); 
+                }
+            });
+        }
+
+        window.onload = function() {
+            init();
+            animate();
+        };
+    </script>
+</body>
+</html>
